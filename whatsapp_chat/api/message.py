@@ -11,6 +11,19 @@ def get_all(room: str, user_no: str):
         room (str): Room's name.
 
     """
+    # A non-admin may only open a conversation assigned to them (or one not yet
+    # assigned); this stops reading another agent's thread by passing an
+    # arbitrary number to the endpoint.
+    if "System Manager" not in frappe.get_roles():
+        owner = frappe.db.get_value(
+            "WhatsApp Contact", {"mobile_no": user_no}, "email"
+        )
+        if owner not in ("", frappe.session.user):
+            frappe.throw(
+                frappe._("Not permitted to read this conversation"),
+                frappe.PermissionError,
+            )
+
     # Outbound template messages stay hidden in the thread until the contact
     # has replied at least once. Once an inbound reply exists, the whole thread
     # (the earlier template included) is shown as normal.
