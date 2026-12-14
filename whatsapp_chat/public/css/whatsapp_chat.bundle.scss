@@ -297,6 +297,15 @@ $height: 582px;
       }
     }
   }
+  .chat-space-actions.chat-window-closed {
+    flex-direction: column;
+    gap: 8px;
+    text-align: center;
+    .chat-window-closed-info {
+      font-size: $font-size-sm;
+      color: var(--text-muted);
+    }
+  }
   .chat-space-actions {
     padding: 3px $padding-chat-lr $padding-chat-lr $padding-chat-lr;
     display: flex;

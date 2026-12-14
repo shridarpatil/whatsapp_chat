@@ -9,7 +9,8 @@
   "mobile_no",
   "is_read",
   "last_message",
-  "email"
+  "email",
+  "assigned_users"
  ],
  "fields": [
   {
@@ -40,6 +41,13 @@
    "fieldtype": "Link",
    "label": "Email",
    "options": "User"
+  },
+  {
+   "description": "Users who can see and reply to this chat",
+   "fieldname": "assigned_users",
+   "fieldtype": "Table MultiSelect",
+   "label": "Assigned Users",
+   "options": "WhatsApp Contact User"
   }
  ],
  "index_web_pages_for_search": 1,
