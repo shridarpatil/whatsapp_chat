@@ -1,5 +1,88 @@
+import re
+import json
 import frappe
 import mimetypes
+from frappe.utils import now_datetime, time_diff_in_seconds
+
+SESSION_WINDOW_SECONDS = 24 * 60 * 60
+
+
+def _digits(number):
+    return re.sub(r"\D", "", number or "")
+
+
+def _last_incoming_creation(mobile_no):
+    """Creation of the latest incoming message from this number."""
+    number = _digits(mobile_no)
+    if not number:
+        return None
+    return frappe.db.get_value(
+        "WhatsApp Message",
+        {"type": "Incoming", "from": ["in", [number, "+" + number, mobile_no]]},
+        "creation",
+        order_by="creation desc",
+    )
+
+
+def _window_open(mobile_no):
+    last = _last_incoming_creation(mobile_no)
+    return bool(last) and time_diff_in_seconds(now_datetime(), last) < SESSION_WINDOW_SECONDS
+
+
+@frappe.whitelist()
+def get_session_status(mobile_no):
+    """Tell whether free-form messages are allowed (24 hr customer service window)."""
+    last = _last_incoming_creation(mobile_no)
+    open_ = bool(last) and time_diff_in_seconds(now_datetime(), last) < SESSION_WINDOW_SECONDS
+    return {"window_open": open_, "last_incoming": last}
+
+
+@frappe.whitelist()
+def get_templates():
+    """Approved templates usable from chat, with their parameter count."""
+    rows = frappe.get_all(
+        "WhatsApp Templates",
+        filters={"status": ["in", ["APPROVED", "Approved"]]},
+        fields=["name", "template_name", "template", "header_type", "sample_values", "language_code"],
+        order_by="template_name asc",
+    )
+    for r in rows:
+        r["param_count"] = len(set(re.findall(r"\{\{\s*(\d+)\s*\}\}", r.template or "")))
+    return rows
+
+
+def _render_template(template_body, params):
+    text = template_body or ""
+    for i, val in enumerate(params, start=1):
+        text = re.sub(r"\{\{\s*%d\s*\}\}" % i, str(val), text)
+    return text
+
+
+@frappe.whitelist()
+def send_template(mobile_no, template, params=None):
+    """Send an approved template (works outside the 24 hr window too)."""
+    if isinstance(params, str):
+        params = json.loads(params or "[]")
+    params = params or []
+
+    tpl = frappe.get_doc("WhatsApp Templates", template)
+    if tpl.header_type in ("IMAGE", "DOCUMENT") and not tpl.sample:
+        frappe.throw("This template needs a header file and has no sample attached.")
+
+    body_param = {str(i): v for i, v in enumerate(params, start=1)} if params else None
+    doc = frappe.get_doc({
+        "doctype": "WhatsApp Message",
+        "to": mobile_no,
+        "type": "Outgoing",
+        "message_type": "Template",
+        "content_type": "text",
+        "template": template,
+        "message": _render_template(tpl.template, params),
+        "body_param": json.dumps(body_param) if body_param else None,
+    })
+    doc.flags.ignore_permissions = False
+    doc.save()
+    return doc.name
 
 
 
@@ -27,10 +110,10 @@ def get_all(room: str, user_no: str):
             else NULL
         end as caption,
         COALESCE(content_type, 'text') as content_type
-        from `tabWhatsApp Message` where (`to` = %(user_no)s or `from` = %(user_no)s)
-        AND COALESCE(message_type, '') <> 'Template'
+        from `tabWhatsApp Message`
+        where (`to` in %(nums)s or `from` in %(nums)s)
         order by creation asc
-    """, {"user_no": user_no}, as_dict=True)
+    """, {"nums": (_digits(user_no), "+" + _digits(user_no), user_no)}, as_dict=True)
 
 
 @frappe.whitelist()
@@ -96,6 +179,11 @@ def send_whatsapp_read_receipts(room):
 
 @frappe.whitelist()
 def send(content, user, room, user_no, attachment=None):
+    if not _window_open(user_no):
+        frappe.throw(
+            "24 hours have passed since the customer's last message. Please send a template message instead.",
+            title="Template required",
+        )
     content_type = "text"
     if attachment:
         file_type = mimetypes.guess_type(content)[0]
@@ -134,7 +222,12 @@ def last_message(doc, method):
         mobile_no = doc.get("from")
 
 
-    contact_name = frappe.db.get_value("WhatsApp Contact", filters={"mobile_no": mobile_no})
+    if not mobile_no:
+        return "ok"
+    digits = _digits(mobile_no)
+    contact_name = frappe.db.get_value(
+        "WhatsApp Contact", filters={"mobile_no": ["in", [digits, "+" + digits, mobile_no]]}
+    )
     if contact_name:
         chat_doc = frappe.get_doc("WhatsApp Contact", contact_name)
         chat_doc.last_message = doc.message
@@ -143,14 +236,15 @@ def last_message(doc, method):
     else:
         chat_doc = frappe.get_doc({
             "doctype": "WhatsApp Contact",
-            "mobile_no": mobile_no,
+            "mobile_no": digits,
             "last_message": doc.message,
-            "contact_name": mobile_no,
+            "contact_name": doc.get("profile_name") or digits,
             "is_read": 0
         })
         chat_doc.save(ignore_permissions=True)
 
-    if chat_doc.email and doc.type != 'Outgoing':
+    assignees = chat_doc.get_assignees()
+    if assignees and doc.type != 'Outgoing':
         message_data = {
             "content": doc.message or doc.attach or '',
             "creation": frappe.utils.now(),
@@ -159,17 +253,49 @@ def last_message(doc, method):
             "sender_user_no": mobile_no,
             "user": "Guest"
         }
-        # Notify chat list
-        frappe.publish_realtime(
-            "latest_chat_updates",
-            message_data,
-            user=chat_doc.email
-        )
-        # Notify open chat room
-        frappe.publish_realtime(
-            chat_doc.name,
-            message_data,
-            user=chat_doc.email
-        )
+        for assignee in assignees:
+            # Notify chat list
+            frappe.publish_realtime("latest_chat_updates", message_data, user=assignee)
+            # Notify open chat room
+            frappe.publish_realtime(chat_doc.name, message_data, user=assignee)
 
     return "ok"
+
+
+def sync_existing_messages():
+    """Create WhatsApp Contacts for numbers that already have WhatsApp Messages
+    (messages sent/received before this app was installed). Safe to run repeatedly."""
+    rows = frappe.db.sql(
+        """
+        SELECT
+            CASE WHEN type = 'Outgoing' THEN `to` ELSE `from` END AS number,
+            MAX(profile_name) AS profile_name,
+            MAX(creation) AS last_creation
+        FROM `tabWhatsApp Message`
+        WHERE COALESCE(CASE WHEN type = 'Outgoing' THEN `to` ELSE `from` END, '') <> ''
+        GROUP BY number
+        """,
+        as_dict=True,
+    )
+    created = 0
+    for r in rows:
+        digits = _digits(r.number)
+        if not digits or frappe.db.exists(
+            "WhatsApp Contact", {"mobile_no": ["in", [digits, "+" + digits, r.number]]}
+        ):
+            continue
+        last = frappe.db.sql(
+            """SELECT COALESCE(message, attach, '') FROM `tabWhatsApp Message`
+            WHERE (`to` = %(n)s OR `from` = %(n)s) ORDER BY creation DESC LIMIT 1""",
+            {"n": r.number},
+        )
+        frappe.get_doc({
+            "doctype": "WhatsApp Contact",
+            "mobile_no": digits,
+            "contact_name": r.profile_name or digits,
+            "last_message": last[0][0] if last else "",
+            "is_read": 1,
+        }).insert(ignore_permissions=True)
+        created += 1
+    frappe.db.commit()
+    return created

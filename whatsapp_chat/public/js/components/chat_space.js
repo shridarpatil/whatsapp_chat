@@ -9,7 +9,9 @@ import {
   is_image,
   get_avatar_html,
   mark_message_read,
+  get_session_status,
 } from './chat_utils';
+import { show_template_dialog } from './chat_template';
 
 export default class ChatSpace {
   constructor(opts) {
@@ -52,6 +54,10 @@ export default class ChatSpace {
 					</div>
 					<div class='chat-profile-status'>${__('Typing...')}</div>
 				</div>
+				<span class='chat-assign-button' title='${__('Assign chat to users')}'
+					style='margin-left:auto;cursor:pointer;'>
+					${frappe.utils.icon('users', 'md')}
+				</span>
 			</div>
 		`;
     this.$chat_space.append(header_html);
@@ -64,6 +70,8 @@ export default class ChatSpace {
         this.profile.user_email
       );
       this.setup_messages(res);
+      const status = await get_session_status(this.profile.user_email);
+      this.window_open = !!status.window_open;
       this.setup_actions();
       this.render();
 
@@ -145,6 +153,18 @@ export default class ChatSpace {
   setup_actions() {
     this.$chat_actions = $(document.createElement('div'));
     this.$chat_actions.addClass('chat-space-actions');
+    if (!this.window_open) {
+      this.$chat_actions.addClass('chat-window-closed').html(`
+        <div class='chat-window-closed-info'>
+          ${__('24 hours have passed since the last customer message. You can only send a template message now.')}
+        </div>
+        <button class='btn btn-primary btn-sm send-template-button'>
+          ${__('Send Template')}
+        </button>
+      `);
+      this.$chat_space.append(this.$chat_actions);
+      return;
+    }
     const chat_actions_html = `
 			<span class='open-attach-items'>
 				${frappe.utils.icon('attachment', 'lg')}
@@ -251,6 +271,23 @@ export default class ChatSpace {
       me.chat_list.render();
     });
 
+    $('.chat-assign-button').on('click', () => me.show_assign_dialog());
+
+    $('.send-template-button').on('click', function () {
+      show_template_dialog({
+        mobile_no: me.profile.user_email,
+        on_sent: () => {
+          me.destroy_socket_events();
+          me.chat_list.render_messages();
+          me.chat_list.render();
+          setTimeout(() => {
+            const room = me.chat_list.chat_rooms.find((r) => r[0] === me.profile.room);
+            if (room) room[1].$chat_room.click();
+          }, 300);
+        },
+      });
+    });
+
     $('.open-attach-items').on('click', function () {
       $('#chat-file-uploader').click();
     });
@@ -273,6 +310,45 @@ export default class ChatSpace {
         me.handle_send_message();
       }
     });
+  }
+
+  async show_assign_dialog() {
+    const me = this;
+    const res = await frappe.call({
+      method: 'whatsapp_chat.api.contacts.get_assignees',
+      args: { room: this.profile.room },
+    });
+    const dialog = new frappe.ui.Dialog({
+      title: __('Assign Chat'),
+      fields: [
+        {
+          fieldname: 'users',
+          fieldtype: 'Table MultiSelect',
+          options: 'WhatsApp Contact User',
+          label: __('Assigned Users'),
+          description: __('These users can see and reply to this chat'),
+          reqd: 1,
+          default: (res.message || []).map((u) => ({ user: u })),
+        },
+      ],
+      primary_action_label: __('Save'),
+      primary_action: async (values) => {
+        const users = (values.users || []).map((r) => r.user);
+        await frappe.call({
+          method: 'whatsapp_chat.api.contacts.assign',
+          args: { room: me.profile.room, users: users },
+        });
+        dialog.hide();
+        frappe.show_alert({ message: __('Chat assigned'), indicator: 'green' });
+        // If current user was removed, chat disappears from their list
+        if (me.chat_list && !users.includes(frappe.session.user)) {
+          me.destroy_socket_events();
+          me.chat_list.reload_rooms();
+        }
+      },
+    });
+    dialog.show();
+    dialog.set_value('users', (res.message || []).map((u) => ({ user: u })));
   }
 
   setup_socketio() {

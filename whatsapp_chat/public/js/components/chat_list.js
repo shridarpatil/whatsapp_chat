@@ -27,7 +27,7 @@ export default class ChatList {
 				<h3>${__('Chats')}</h3>
         <div class='chat-list-icons'>
           <div class='add-room' 
-            title='Create Private Room'>
+            title='New Message'>
             ${frappe.utils.icon('users', 'md')}
           </div>
           <div class='user-settings' 
@@ -103,6 +103,12 @@ export default class ChatList {
     this.$chat_list.append(this.$chat_rooms_container);
   }
 
+  async reload_rooms() {
+    this.$chat_list.find('.chat-rooms-container').remove();
+    await this.fetch_and_setup_rooms();
+    this.render();
+  }
+
   fitler_rooms(query) {
     for (const room of this.chat_rooms) {
       const txt = room[1].profile.room_name.toLowerCase();
@@ -138,6 +144,7 @@ export default class ChatList {
         me.chat_add_room_modal = new ChatAddRoom({
           user: me.user,
           user_email: me.user_email,
+          on_created: () => me.reload_rooms(),
         });
       }
       me.chat_add_room_modal.show();

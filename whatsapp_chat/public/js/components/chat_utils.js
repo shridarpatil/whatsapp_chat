@@ -140,15 +140,24 @@ async function set_typing(room, user, is_typing, is_guest) {
   }
 }
 
-async function create_private_room(contact_name, mobile_no, email) {
-  await frappe.call({
+async function get_session_status(mobile_no) {
+  const res = await frappe.call({
+    method: 'whatsapp_chat.api.message.get_session_status',
+    args: { mobile_no: mobile_no },
+  });
+  return res.message;
+}
+
+async function create_private_room(contact_name, mobile_no, users) {
+  const res = await frappe.call({
     method: 'whatsapp_chat.api.contacts.create',
     args: {
       contact_name: contact_name,
       mobile_no: mobile_no,
-      email: email
+      users: users
     },
   });
+  return res.message;
 }
 
 async function set_user_settings(settings) {
@@ -199,6 +208,7 @@ export {
   set_typing,
   is_image,
   create_private_room,
+  get_session_status,
   set_user_settings,
   get_avatar_html,
   set_notification_count,
