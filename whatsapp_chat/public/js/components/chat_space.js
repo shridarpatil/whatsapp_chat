@@ -321,6 +321,9 @@ export default class ChatSpace {
 
   async show_assign_dialog() {
     const me = this;
+    // Table MultiSelect needs the child doctype meta; it is only preloaded when a
+    // WhatsApp Contact form was opened earlier in this session
+    await frappe.model.with_doctype('WhatsApp Contact User');
     const res = await frappe.call({
       method: 'whatsapp_chat.api.contacts.get_assignees',
       args: { room: this.profile.room },

@@ -6,7 +6,6 @@ export default class ChatAddRoom {
     this.user = opts.user;
     this.user_email = opts.user_email;
     this.on_created = opts.on_created;
-    this.setup();
   }
 
   setup() {
@@ -66,7 +65,10 @@ export default class ChatAddRoom {
     this.add_room_dialog.set_value('contact_name', data.contact_name || '');
   }
 
-  show() {
+  async show() {
+    // Table MultiSelect needs the child doctype meta loaded before the dialog is built
+    await frappe.model.with_doctype('WhatsApp Contact User');
+    if (!this.add_room_dialog) this.setup();
     this.add_room_dialog.show();
     if (!(this.add_room_dialog.get_value('users') || []).length) {
       this.add_room_dialog.set_value('users', [{ user: frappe.session.user }]);
