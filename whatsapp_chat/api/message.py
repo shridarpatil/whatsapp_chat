@@ -221,29 +221,30 @@ def send(content, user, room, user_no, attachment=None):
 
 _NAME_FIELDS = (
     "customer_name", "party_name", "supplier_name", "employee_name", "lead_name",
-    "contact_display", "contact_person", "full_name", "student_name", "patient_name",
-    "member_name", "first_name", "title",
+    "contact_display", "full_name", "student_name", "patient_name", "member_name",
+    "first_name", "title",
 )
 
 
 def _name_from_reference(doc):
-    """Contact name from the document the message was sent from (e.g. Sales Invoice -> customer_name)."""
-    ref_dt, ref_dn = doc.get("reference_doctype"), doc.get("reference_name")
-    if not (ref_dt and ref_dn and frappe.db.exists(ref_dt, ref_dn)):
-        return None
+    """Contact name from the document a message was sent from (e.g. Sales Invoice -> customer_name).
+
+    Never raises: a lookup problem must not stop the chat from being created.
+    """
     try:
+        ref_dt, ref_dn = doc.get("reference_doctype"), doc.get("reference_name")
+        if not (ref_dt and ref_dn and frappe.db.exists(ref_dt, ref_dn)):
+            return None
         meta = frappe.get_meta(ref_dt)
-        fields = [f for f in _NAME_FIELDS if meta.has_field(f)]
-        values = frappe.db.get_value(ref_dt, ref_dn, fields, as_dict=True) if fields else {}
-        for f in fields:
-            if values.get(f):
-                return values[f]
-        # Fall back to the linked party/contact record
-        for f in ("party", "customer", "supplier", "employee", "lead", "contact"):
-            df = meta.get_field(f)
-            val = frappe.db.get_value(ref_dt, ref_dn, f) if df and df.fieldtype == "Link" else None
-            if val:
-                return frappe.get_value(df.options, val, frappe.get_meta(df.options).title_field or "name") or val
+        fields = [
+            f for f in _NAME_FIELDS
+            if meta.has_field(f) and meta.get_field(f).fieldtype in ("Data", "Small Text", "Read Only")
+        ]
+        if fields:
+            values = frappe.db.get_value(ref_dt, ref_dn, fields, as_dict=True) or {}
+            for f in fields:
+                if values.get(f):
+                    return values[f]
     except Exception:
         frappe.log_error(title="WhatsApp Chat: contact name lookup failed")
     return None
