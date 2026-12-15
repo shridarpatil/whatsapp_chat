@@ -104,6 +104,11 @@ def assign(room, users):
     ):
         frappe.throw("You are not allowed to change the assignment of this chat.", frappe.PermissionError)
 
+    # Only System Manager can remove/replace the primary owner; others keep them first
+    primary = doc.email
+    if primary and "System Manager" not in frappe.get_roles():
+        users = [primary] + [u for u in users if u != primary]
+
     added = [u for u in users if u not in current]
     doc.set("assigned_users", [{"user": u} for u in users])
     doc.email = users[0]
