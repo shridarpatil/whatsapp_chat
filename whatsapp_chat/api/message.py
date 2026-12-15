@@ -245,6 +245,10 @@ def last_message(doc, method):
             "contact_name": doc.get("profile_name") or digits,
             "is_read": 0
         })
+        # Chat started by us (e.g. template): assign it to the user who sent it
+        if doc.type == 'Outgoing' and doc.owner not in ("Administrator", "Guest"):
+            chat_doc.email = doc.owner
+            chat_doc.append("assigned_users", {"user": doc.owner})
         chat_doc.save(ignore_permissions=True)
 
     if doc.type == 'Outgoing':
