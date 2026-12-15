@@ -219,6 +219,36 @@ def send(content, user, room, user_no, attachment=None):
     return "ok"
 
 
+_NAME_FIELDS = (
+    "customer_name", "party_name", "supplier_name", "employee_name", "lead_name",
+    "contact_display", "contact_person", "full_name", "student_name", "patient_name",
+    "member_name", "first_name", "title",
+)
+
+
+def _name_from_reference(doc):
+    """Contact name from the document the message was sent from (e.g. Sales Invoice -> customer_name)."""
+    ref_dt, ref_dn = doc.get("reference_doctype"), doc.get("reference_name")
+    if not (ref_dt and ref_dn and frappe.db.exists(ref_dt, ref_dn)):
+        return None
+    try:
+        meta = frappe.get_meta(ref_dt)
+        fields = [f for f in _NAME_FIELDS if meta.has_field(f)]
+        values = frappe.db.get_value(ref_dt, ref_dn, fields, as_dict=True) if fields else {}
+        for f in fields:
+            if values.get(f):
+                return values[f]
+        # Fall back to the linked party/contact record
+        for f in ("party", "customer", "supplier", "employee", "lead", "contact"):
+            df = meta.get_field(f)
+            val = frappe.db.get_value(ref_dt, ref_dn, f) if df and df.fieldtype == "Link" else None
+            if val:
+                return frappe.get_value(df.options, val, frappe.get_meta(df.options).title_field or "name") or val
+    except Exception:
+        frappe.log_error(title="WhatsApp Chat: contact name lookup failed")
+    return None
+
+
 def last_message(doc, method):
     if doc.type == 'Outgoing':
         mobile_no = doc.to
@@ -234,6 +264,11 @@ def last_message(doc, method):
     )
     if contact_name:
         chat_doc = frappe.get_doc("WhatsApp Contact", contact_name)
+        # Name was just the number (chat auto-created earlier): upgrade it once we know who it is
+        if _digits(chat_doc.contact_name) == digits:
+            better = doc.get("profile_name") or (doc.type == 'Outgoing' and _name_from_reference(doc))
+            if better:
+                chat_doc.contact_name = better
         chat_doc.last_message = doc.message
         chat_doc.is_read = 0
         chat_doc.save(ignore_permissions=True)
@@ -242,7 +277,7 @@ def last_message(doc, method):
             "doctype": "WhatsApp Contact",
             "mobile_no": digits,
             "last_message": doc.message,
-            "contact_name": doc.get("profile_name") or digits,
+            "contact_name": doc.get("profile_name") or (doc.type == 'Outgoing' and _name_from_reference(doc)) or digits,
             "is_read": 0
         })
         # Chat started by us (e.g. template): assign it to the user who sent it
