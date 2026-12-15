@@ -226,12 +226,43 @@ _NAME_FIELDS = (
 )
 
 
+def _name_from_contact(number):
+    """Name (first + middle + last) of the ERPNext Contact that owns this number."""
+    try:
+        last10 = _digits(number)[-10:]
+        if len(last10) < 10:
+            return None
+        rows = frappe.db.sql(
+            """
+            SELECT c.first_name, c.middle_name, c.last_name
+            FROM `tabContact` c
+            LEFT JOIN `tabContact Phone` p ON p.parent = c.name AND p.parenttype = 'Contact'
+            WHERE RIGHT(REGEXP_REPLACE(IFNULL(p.phone, ''), '[^0-9]', ''), 10) = %(n)s
+               OR RIGHT(REGEXP_REPLACE(IFNULL(c.mobile_no, ''), '[^0-9]', ''), 10) = %(n)s
+               OR RIGHT(REGEXP_REPLACE(IFNULL(c.phone, ''), '[^0-9]', ''), 10) = %(n)s
+            ORDER BY c.modified DESC
+            LIMIT 1
+            """,
+            {"n": last10},
+            as_dict=True,
+        )
+        if rows:
+            name = " ".join(x for x in (rows[0].first_name, rows[0].middle_name, rows[0].last_name) if x)
+            return name or None
+    except Exception:
+        frappe.log_error(title="WhatsApp Chat: contact lookup by number failed")
+    return None
+
+
 def _name_from_reference(doc):
     """Contact name from the document a message was sent from (e.g. Sales Invoice -> customer_name).
 
     Never raises: a lookup problem must not stop the chat from being created.
     """
     try:
+        contact_name = _name_from_contact(doc.get("to"))
+        if contact_name:
+            return contact_name
         ref_dt, ref_dn = doc.get("reference_doctype"), doc.get("reference_name")
         if not (ref_dt and ref_dn and frappe.db.exists(ref_dt, ref_dn)):
             return None
