@@ -297,10 +297,18 @@ $height: 582px;
       }
     }
   }
+  &.window-closed .chat-space-container {
+    height: calc_height($height, 90px);
+  }
   .chat-space-actions.chat-window-closed {
     flex-direction: column;
     gap: 8px;
     text-align: center;
+    padding: 8px $padding-chat-lr $padding-chat-lr;
+    border-top: 1px solid var(--border-color);
+    .send-template-button {
+      flex-shrink: 0;
+    }
     .chat-window-closed-info {
       font-size: $font-size-sm;
       color: var(--text-muted);

@@ -162,7 +162,7 @@ export default class ChatSpace {
           ${__('Send Template')}
         </button>
       `);
-      this.$chat_space.append(this.$chat_actions);
+      this.$chat_space.addClass('window-closed').append(this.$chat_actions);
       return;
     }
     const chat_actions_html = `
