@@ -95,24 +95,28 @@ def get_all(room: str, user_no: str):
 
     """
     return frappe.db.sql("""
-        SELECT creation,
+        SELECT m.creation,
         case
-            when `to` <> '' then `to`
+            when m.`to` <> '' then m.`to`
             else
             'Administrator'
         end as sender_user_no,
         case
-            when COALESCE(content_type, 'text') = 'text' then COALESCE(message, '')
-            else COALESCE(attach, message, '')
+            when COALESCE(m.content_type, 'text') = 'text' then COALESCE(m.message, '')
+            else COALESCE(m.attach, m.message, '')
         end as content,
         case
-            when COALESCE(content_type, 'text') <> 'text' then message
+            when COALESCE(m.content_type, 'text') <> 'text' then m.message
             else NULL
         end as caption,
-        COALESCE(content_type, 'text') as content_type
-        from `tabWhatsApp Message`
-        where (`to` in %(nums)s or `from` in %(nums)s)
-        order by creation asc
+        COALESCE(m.content_type, 'text') as content_type,
+        case when m.type = 'Outgoing' then m.owner else NULL end as sent_by,
+        case when m.type = 'Outgoing' then u.full_name else NULL end as sent_by_name,
+        case when m.type = 'Outgoing' then u.user_image else NULL end as sent_by_image
+        from `tabWhatsApp Message` m
+        left join `tabUser` u on u.name = m.owner
+        where (m.`to` in %(nums)s or m.`from` in %(nums)s)
+        order by m.creation asc
     """, {"nums": (_digits(user_no), "+" + _digits(user_no), user_no)}, as_dict=True)
 
 
@@ -243,9 +247,27 @@ def last_message(doc, method):
         })
         chat_doc.save(ignore_permissions=True)
 
-    assignees = chat_doc.get_assignees()
-    if assignees and doc.type != 'Outgoing':
+    if doc.type == 'Outgoing':
+        sender = frappe.db.get_value(
+            "User", doc.owner, ["full_name", "user_image"], as_dict=True
+        ) or {}
+        out_data = {
+            "name": doc.name,
+            "outgoing": 1,
+            "content": doc.attach if doc.content_type not in (None, "", "text") and doc.attach else (doc.message or ''),
+            "caption": doc.message if doc.content_type not in (None, "", "text") else None,
+            "creation": frappe.utils.now(),
+            "room": chat_doc.name,
+            "sent_by": doc.owner,
+            "sent_by_name": sender.get("full_name") or doc.owner,
+            "sent_by_image": sender.get("user_image"),
+        }
+        # Show what one user sent to everyone else on this chat
+        for assignee in chat_doc.get_assignees() or [None]:
+            frappe.publish_realtime(chat_doc.name, out_data, user=assignee, after_commit=True)
+    else:
         message_data = {
+            "name": doc.name,
             "content": doc.message or doc.attach or '',
             "creation": frappe.utils.now(),
             "room": chat_doc.name,
@@ -253,11 +275,13 @@ def last_message(doc, method):
             "sender_user_no": mobile_no,
             "user": "Guest"
         }
+        # Unassigned chats are visible to every user, so broadcast to all of them
+        assignees = chat_doc.get_assignees() or [None]
         for assignee in assignees:
             # Notify chat list
-            frappe.publish_realtime("latest_chat_updates", message_data, user=assignee)
+            frappe.publish_realtime("latest_chat_updates", message_data, user=assignee, after_commit=True)
             # Notify open chat room
-            frappe.publish_realtime(chat_doc.name, message_data, user=assignee)
+            frappe.publish_realtime(chat_doc.name, message_data, user=assignee, after_commit=True)
 
     return "ok"
 

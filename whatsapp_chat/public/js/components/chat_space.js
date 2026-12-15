@@ -126,7 +126,14 @@ export default class ChatSpace {
         get_time(element.creation),
         message_type,
         element.sender,
-        element.caption
+        element.caption,
+        element.sent_by
+          ? {
+              user: element.sent_by,
+              name: element.sent_by_name,
+              image: element.sent_by_image,
+            }
+          : null
       ).prop('outerHTML');
 
       this.prevMessage = element;
@@ -357,19 +364,43 @@ export default class ChatSpace {
     this.received_message_ids = new Set();
 
     // Listen for room-specific messages
-    frappe.realtime.on(this.profile.room, function (res) {
+    this.room_handler = function (res) {
       me.handle_incoming_message(res);
-    });
+    };
+    frappe.realtime.on(this.profile.room, this.room_handler);
 
     // Also listen for latest_chat_updates and filter by room
-    frappe.realtime.on('latest_chat_updates', function (res) {
+    this.updates_handler = function (res) {
       if (res.room === me.profile.room) {
         me.handle_incoming_message(res);
       }
-    });
+    };
+    frappe.realtime.on('latest_chat_updates', this.updates_handler);
+  }
+
+  handle_outgoing_message(res) {
+    // Message sent by another agent on this chat
+    if (res.sent_by === frappe.session.user) return;
+    const msg_id = res.name || `${res.content}-${res.creation}-${res.sent_by}`;
+    if (this.received_message_ids.has(msg_id)) return;
+    this.received_message_ids.add(msg_id);
+    this.$chat_space_container.append(
+      this.make_message(
+        res.content,
+        get_time(res.creation),
+        'recipient',
+        res.sent_by_name,
+        res.caption,
+        { user: res.sent_by, name: res.sent_by_name, image: res.sent_by_image }
+      )
+    );
+    scroll_to_bottom(this.$chat_space_container);
   }
 
   handle_incoming_message(res) {
+    if (res.outgoing) {
+      return this.handle_outgoing_message(res);
+    }
     // Create a unique ID for the message to prevent duplicates
     const msg_id = res.name || `${res.content}-${res.creation}-${res.sender_user_no}`;
 
@@ -382,13 +413,22 @@ export default class ChatSpace {
     // Display the message
     this.receive_message(res, get_time(res.creation));
 
+    // A customer message re-opens the 24h window: swap template bar for the input
+    if (!this.window_open) {
+      this.window_open = true;
+      this.$chat_space.removeClass('window-closed');
+      if (this.$chat_actions) this.$chat_actions.remove();
+      this.setup_actions();
+    }
+
     // Mark as read since chat is open and user is viewing it
     mark_message_read(this.profile.room);
   }
 
   destroy_socket_events() {
-    frappe.realtime.off(this.profile.room);
-    frappe.realtime.off('latest_chat_updates');
+    // Remove only our own handlers (chat list also listens to latest_chat_updates)
+    frappe.realtime.off(this.profile.room, this.room_handler);
+    frappe.realtime.off('latest_chat_updates', this.updates_handler);
   }
 
   get_typing_changes(res) {
@@ -411,7 +451,7 @@ export default class ChatSpace {
     }
   }
 
-  make_message(content, time, type, name, caption) {
+  make_message(content, time, type, name, caption, sender) {
     const message_class =
       type === 'recipient' ? 'recipient-message' : 'sender-message';
     const $recipient_element = $(document.createElement('div')).addClass(
@@ -472,8 +512,25 @@ export default class ChatSpace {
       $message_element.append($caption_element);
     }
 
-    $recipient_element.append($message_element);
-    $recipient_element.append(`<div class='message-time'>${__(time)}</div>`);
+    if (type === 'recipient' && sender) {
+      // Agent avatar (image, or initials like "RR") on the right of the bubble
+      const $row = $(document.createElement('div')).addClass('bubble-row');
+      const $avatar = $(
+        frappe.get_avatar(
+          'avatar-small',
+          sender.name || sender.user,
+          sender.image
+        )
+      ).addClass('bubble-avatar').attr('title', sender.name || sender.user);
+      $row.append($message_element).append($avatar);
+      $recipient_element.append($row);
+      $recipient_element.append(
+        `<div class='message-time with-avatar'>${__(time)}</div>`
+      );
+    } else {
+      $recipient_element.append($message_element);
+      $recipient_element.append(`<div class='message-time'>${__(time)}</div>`);
+    }
 
     return $recipient_element;
   }
@@ -504,7 +561,18 @@ export default class ChatSpace {
     }
 
     this.$chat_space_container.append(
-      this.make_message(content, get_time(), 'recipient', this.profile.user)
+      this.make_message(
+        content,
+        get_time(),
+        'recipient',
+        this.profile.user,
+        null,
+        {
+          user: frappe.session.user,
+          name: frappe.session.user_fullname,
+          image: frappe.boot.user && frappe.boot.user.image,
+        }
+      )
     );
     $type_message.val('');
     scroll_to_bottom(this.$chat_space_container);

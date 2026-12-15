@@ -284,6 +284,23 @@ $height: 582px;
       font-size: $font-size-xs;
       color: var(--text-muted);
     }
+    .bubble-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      gap: 6px;
+      width: 100%;
+      .message-bubble {
+        max-width: 78%;
+      }
+      .bubble-avatar {
+        flex-shrink: 0;
+        margin: 0;
+      }
+    }
+    .message-time.with-avatar {
+      margin-right: 34px;
+    }
     .date-line {
       width: 100%;
       text-align: center;
