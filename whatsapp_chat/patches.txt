@@ -7,3 +7,4 @@
 whatsapp_chat.patches.sync_existing_whatsapp_messages
 whatsapp_chat.patches.set_original_file_names
 whatsapp_chat.patches.add_forwarded_field
+whatsapp_chat.patches.merge_chats_without_country_code

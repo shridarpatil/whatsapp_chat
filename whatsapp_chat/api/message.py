@@ -13,6 +13,28 @@ def _digits(number):
     return re.sub(r"\D", "", number or "")
 
 
+def _with_isd(number):
+    """Digits of an outgoing number, with the default country code if it was left out.
+
+    Incoming messages always carry the code, so without this the same person gets two chats.
+    """
+    from whatsapp_chat.api.contacts import with_country_code
+
+    digits = _digits(number)
+    if not digits or number.strip().startswith("+") or len(digits.lstrip("0")) > 10:
+        return digits
+    # Some countries have full numbers of 10 digits or less: trust one we have received from
+    if frappe.db.exists("WhatsApp Message", {"type": "Incoming", "from": digits}):
+        return digits
+    return with_country_code(number).lstrip("+")
+
+
+def normalize_to(doc, method=None):
+    """before_insert hook: store `to` in the same format WhatsApp uses for `from`."""
+    if doc.type == "Outgoing" and doc.to:
+        doc.to = _with_isd(doc.to) or doc.to
+
+
 def _last_incoming_creation(mobile_no):
     """Creation of the latest incoming message from this number."""
     number = _digits(mobile_no)
