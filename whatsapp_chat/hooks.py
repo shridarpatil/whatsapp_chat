@@ -144,6 +144,9 @@ doc_events = {
         "before_insert": "whatsapp_chat.api.message.normalize_to",
         "after_insert":"whatsapp_chat.api.message.last_message",
         "on_update": "whatsapp_chat.api.message.media_attached"
+    },
+    "Sales Order": {
+        "on_submit": "whatsapp_chat.api.auto_send.on_submit"
     }
 }
 
