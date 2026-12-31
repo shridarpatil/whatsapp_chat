@@ -123,9 +123,9 @@ app_include_js = ['whatsapp_chat.bundle.js'] if is_frappe_above_v13 else [
 # ---------------
 # Override standard doctype classes
 
-# override_doctype_class = {
-#	"ToDo": "custom_app.overrides.CustomToDo"
-# }
+override_doctype_class = {
+    "WhatsApp Message": "whatsapp_chat.overrides.whatsapp_message.CustomWhatsAppMessage"
+}
 
 # Document Events
 # ---------------
