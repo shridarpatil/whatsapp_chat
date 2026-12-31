@@ -123,9 +123,9 @@ app_include_js = ['whatsapp_chat.bundle.js'] if is_frappe_above_v13 else [
 # ---------------
 # Override standard doctype classes
 
-# override_doctype_class = {
-#	"ToDo": "custom_app.overrides.CustomToDo"
-# }
+override_doctype_class = {
+    "WhatsApp Message": "whatsapp_chat.overrides.whatsapp_message.CustomWhatsAppMessage"
+}
 
 # Document Events
 # ---------------
@@ -141,7 +141,12 @@ app_include_js = ['whatsapp_chat.bundle.js'] if is_frappe_above_v13 else [
 
 doc_events = {
     "WhatsApp Message": {
-        "after_insert":"whatsapp_chat.api.message.last_message"
+        "before_insert": "whatsapp_chat.api.message.normalize_to",
+        "after_insert":"whatsapp_chat.api.message.last_message",
+        "on_update": "whatsapp_chat.api.message.media_attached"
+    },
+    "Sales Order": {
+        "on_submit": "whatsapp_chat.api.auto_send.on_submit"
     }
 }
 

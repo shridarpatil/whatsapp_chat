@@ -1,7 +1,7 @@
 import ChatRoom from './chat_room';
 import ChatAddRoom from './chat_add_room';
 import ChatUserSettings from './chat_user_settings';
-import { get_rooms, mark_message_read, set_notification_count } from './chat_utils';
+import { get_rooms, mark_message_read, set_notification_count, is_file_url } from './chat_utils';
 
 export default class ChatList {
   constructor(opts) {
@@ -27,7 +27,7 @@ export default class ChatList {
 				<h3>${__('Chats')}</h3>
         <div class='chat-list-icons'>
           <div class='add-room' 
-            title='Create Private Room'>
+            title='New Message'>
             ${frappe.utils.icon('users', 'md')}
           </div>
           <div class='user-settings' 
@@ -103,6 +103,12 @@ export default class ChatList {
     this.$chat_list.append(this.$chat_rooms_container);
   }
 
+  async reload_rooms() {
+    this.$chat_list.find('.chat-rooms-container').remove();
+    await this.fetch_and_setup_rooms();
+    this.render();
+  }
+
   fitler_rooms(query) {
     for (const room of this.chat_rooms) {
       const txt = room[1].profile.room_name.toLowerCase();
@@ -138,6 +144,7 @@ export default class ChatList {
         me.chat_add_room_modal = new ChatAddRoom({
           user: me.user,
           user_email: me.user_email,
+          on_created: () => me.reload_rooms(),
         });
       }
       me.chat_add_room_modal.show();
@@ -183,10 +190,11 @@ export default class ChatList {
       }
 
       frappe.utils.play_sound('chat-message-receive');
+      const text = is_file_url(res.content)
+        ? res.caption || __('Attachment')
+        : res.content;
       const message =
-        res.content.length > 24
-          ? res.content.substring(0, 24) + '...'
-          : res.content;
+        text.length > 24 ? text.substring(0, 24) + '...' : text;
 
       frappe.show_alert({
           message: `<a href="#" data-action="open-chat" style="text-decoration: none; color: inherit;">

@@ -7,8 +7,10 @@ import {
   ChatSpace,
   ChatWelcome,
   get_settings,
+  init_form_send_whatsapp,
   scroll_to_bottom,
 } from './components';
+init_form_send_whatsapp();
 frappe.provide('frappe.Chat');
 frappe.provide('frappe.Chat.settings');
 
@@ -139,6 +141,7 @@ frappe.Chat = class {
       chat_app.has(e.target).length === 0 &&
       !navbar.is(e.target) &&
       navbar.has(e.target).length === 0 &&
+      !$(e.target).closest('.chat-image-viewer').length &&
       !modal.is(e.target) &&
       modal.has(e.target).length === 0
     );
